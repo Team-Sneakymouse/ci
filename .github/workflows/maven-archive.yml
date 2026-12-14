@@ -1,0 +1,109 @@
+name: Archive a Maven artifact
+
+# Moves a retired plugin's artifact from the sneakymouse Maven repository to the private archived
+# repository, after its GitHub repository is archived. See README "Archiving a Maven artifact" and
+# team-development-policy policy/retiring-a-plugin.md. Builds that still depend on it fail afterwards.
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact-id:
+        description: Artifact id under io.github.team-sneakymouse, for example sneakygrid.
+        type: string
+        required: true
+      successor:
+        description: >-
+          Where it went, for the run summary: Team-Sneakymouse/<repo> (module: <name>),
+          the new artifact id, or "none".
+        type: string
+        required: true
+      no-dependents:
+        description: >-
+          I searched the org for team-sneakymouse:<artifact-id>: in build files and found
+          nothing that still depends on it.
+        type: boolean
+        default: false
+      dry-run:
+        description: Only list what would move. Turn off to copy, verify and delete.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+# One move at a time, never cancelled halfway.
+concurrency:
+  group: maven-archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ["self-hosted", "Linux", "X64", "alphaarcadeus"]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          SUCCESSOR: ${{ inputs.successor }}
+          NO_DEPENDENTS: ${{ inputs.no-dependents }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [[ ! $ARTIFACT_ID =~ ^[a-z0-9][a-z0-9._-]*$ || $ARTIFACT_ID == *..* ]]; then
+            echo "::error::Not an artifact id: $ARTIFACT_ID"; exit 1
+          fi
+          if [[ -z ${SUCCESSOR//[[:space:]]/} ]]; then
+            echo "::error::Say where the plugin went, or \"none\"."; exit 1
+          fi
+          if [[ $DRY_RUN == false && $NO_DEPENDENTS != true ]]; then
+            echo "::error::Search for dependents first (gh search code \"team-sneakymouse:$ARTIFACT_ID:\" --owner Team-Sneakymouse) and tick no-dependents."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: maven
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Validate Infisical configuration
+        env:
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+          INFISICAL_DOMAIN: ${{ secrets.INFISICAL_DOMAIN }}
+        run: |
+          : "${INFISICAL_IDENTITY_ID:?Set INFISICAL_IDENTITY_ID}"
+          : "${INFISICAL_DOMAIN:?Set INFISICAL_DOMAIN}"
+      - name: Fetch Maven credentials
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ secrets.INFISICAL_IDENTITY_ID }}
+          domain: ${{ secrets.INFISICAL_DOMAIN }}
+          project-slug: lords-of-minecraft
+          env-slug: prod
+          secret-path: /Maven
+      - name: Move the artifact
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: java maven/ArchiveArtifact.java
+      - name: Summary
+        if: always()
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          SUCCESSOR: ${{ inputs.successor }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          OUTCOME: ${{ job.status }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          mode=move; [[ $DRY_RUN == false ]] || mode="dry run"
+          {
+            echo "### \`$ARTIFACT_ID\`: $mode, $OUTCOME"
+            echo
+            echo "- Successor: $SUCCESSOR"
+            echo "- Started by: $ACTOR"
+          } >> "$GITHUB_STEP_SUMMARY"
