@@ -105,6 +105,42 @@ The shared runner `alphaarcadeus` already has the script and a read token in its
 Gradle home, so callers of `gradle-publish.yml` need nothing. A workflow on a
 GitHub-hosted runner has neither.
 
+## Archiving a Maven artifact
+
+When a plugin repository is archived (merged into another, superseded, renamed to
+a new artifact id, or retired), its artifact moves from the `sneakymouse` Maven
+repository to the private `archived` repository, same path. The rule and its other
+steps are in team-development-policy `policy/retiring-a-plugin.md`. Builds that
+still depend on the artifact fail after the move, and so do old commits of the
+archived repository.
+
+Developer tokens are read-only, so the move runs here, as the manual workflow
+**Archive a Maven artifact** (`.github/workflows/maven-archive.yml`) with the
+publishing token from Infisical `/Maven`. That token needs write on `/sneakymouse/`
+and `/archived/`.
+
+Inputs:
+
+- `artifact-id`: the id under `io.github.team-sneakymouse`, for example `sneakygrid`.
+- `successor`: where it went, for the run summary: `Team-Sneakymouse/<repo> (module: <name>)`,
+  the new artifact id, or `none`.
+- `no-dependents`: confirms that `gh search code "team-sneakymouse:<artifact-id>:" --owner Team-Sneakymouse`
+  found no build that still depends on it. The workflow cannot search private
+  repositories itself; a real run refuses without the tick.
+- `dry-run`: on by default; lists the versions that would move and changes nothing.
+
+Reposilite has no move, and these jars are backed up nowhere else.
+`maven/ArchiveArtifact.java` therefore copies every file (all versions,
+`maven-metadata.xml` and checksums) to `archived`, reads each copy back and compares
+it byte for byte, and only when every file matches deletes the originals. A mismatch
+or error stops before the first delete. Files already in `archived` with the same
+bytes count as copied, so a rerun after a failed delete finishes the job; a file
+there with different bytes stops it. Run locally with `ARTIFACT_ID`,
+`MAVEN_USERNAME` and `MAVEN_PASSWORD` set (`DRY_RUN=false` to move).
+
+Restoring is the same copy in the other direction, done by hand: there is no
+workflow for it.
+
 ## Docker deployment
 
 `.github/workflows/docker-deploy.yml` fetches `/Registry`, logs in, builds and
