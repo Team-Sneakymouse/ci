@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       artifact-id:
-        description: Artifact id under io.github.team-sneakymouse, for example sneakygrid.
+        description: Artifact id under io.github.team-sneakymouse, exactly as the folder is named (case matters), for example sneakygrid or SlashMe-Paper.
         type: string
         required: true
       successor:
@@ -52,7 +52,7 @@ jobs:
           NO_DEPENDENTS: ${{ inputs.no-dependents }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          if [[ ! $ARTIFACT_ID =~ ^[a-z0-9][a-z0-9._-]*$ || $ARTIFACT_ID == *..* ]]; then
+          if [[ ! $ARTIFACT_ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || $ARTIFACT_ID == *..* ]]; then
             echo "::error::Not an artifact id: $ARTIFACT_ID"; exit 1
           fi
           if [[ -z ${SUCCESSOR//[[:space:]]/} ]]; then

@@ -27,7 +27,7 @@ public class ArchiveArtifact {
 
     public static void main(String[] args) throws Exception {
         String artifact = env("ARTIFACT_ID");
-        if (!artifact.matches("[a-z0-9][a-z0-9._-]*") || artifact.contains("..")) {
+        if (!artifact.matches("[A-Za-z0-9][A-Za-z0-9._-]*") || artifact.contains("..")) {
             fail("Not an artifact id: " + artifact);
         }
         auth = "Basic " + Base64.getEncoder().encodeToString(
