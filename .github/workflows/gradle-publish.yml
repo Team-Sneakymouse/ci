@@ -39,20 +39,18 @@ permissions:
   id-token: write
 
 jobs:
-  # The Mother-Mouse Discord bot matches this job as "<caller job> / changes" to
-  # report docs-only runs as skipped. If renaming it, coordinate with Mother-Mouse-Discord.
-  changes:
+  publish:
     runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 5
-    outputs:
-      run: ${{ steps.check.outputs.run }}
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
+        working-directory: ${{ inputs.project-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check for changes outside skip-paths
         id: check
+        working-directory: .
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
@@ -113,38 +111,24 @@ jobs:
           else
             echo "### Running: $reason" >> "$GITHUB_STEP_SUMMARY"
           fi
-
-  publish:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ inputs.project-directory }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The Mother-Mouse Discord bot reports a run as docs-only when it finds this step's
+      # name with the result "success". If renaming it, coordinate with Mother-Mouse-Discord.
+      - name: Skip documentation-only push
+        if: steps.check.outputs.run == 'false'
+        run: echo "Only files matching skip-paths changed; nothing to build."
       - name: Set up Java 25
+        if: steps.check.outputs.run == 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        if: steps.check.outputs.run == 'true'
         with:
           # Runners keep a persistent shared Gradle home; skip the Actions cache round-trip.
           cache-disabled: true
-      # GitHub concurrency groups are per-repository, so cross-repo publishes on the shared
-      # runner still race on GRADLE_USER_HOME caches/journal-1.lock. Serialize Gradle with
-      # flock on that home. Keep using the shared home — the runner often cannot re-download
-      # distributions from services.gradle.org.
-      - name: Build and check
-        run: |
-          lock="${GRADLE_USER_HOME:-$HOME/.gradle}/ci-gradle.lock"
-          mkdir -p "$(dirname "$lock")"
-          flock "$lock" bash ./gradlew build --no-daemon --console=plain
       - name: Validate Infisical configuration
-        if: inputs.publish
+        if: steps.check.outputs.run == 'true' && inputs.publish
         env:
           INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
           INFISICAL_DOMAIN: ${{ secrets.INFISICAL_DOMAIN }}
@@ -152,7 +136,7 @@ jobs:
           : "${INFISICAL_IDENTITY_ID:?Set INFISICAL_IDENTITY_ID}"
           : "${INFISICAL_DOMAIN:?Set INFISICAL_DOMAIN}"
       - name: Fetch Maven credentials
-        if: inputs.publish
+        if: steps.check.outputs.run == 'true' && inputs.publish
         uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
         with:
           method: oidc
@@ -161,16 +145,37 @@ jobs:
           project-slug: lords-of-minecraft
           env-slug: prod
           secret-path: /Maven
-      - name: Publish
-        if: inputs.publish
+      # GitHub concurrency groups are per-repository, so cross-repo publishes on the shared
+      # runner still race on GRADLE_USER_HOME caches/journal-1.lock. Serialize Gradle with
+      # flock on that home. Keep using the shared home — the runner often cannot re-download
+      # distributions from services.gradle.org.
+      - name: Build and publish
+        if: steps.check.outputs.run == 'true'
         env:
+          PUBLISH: ${{ inputs.publish }}
           PUBLISH_TASK: ${{ inputs.publish-task }}
         run: |
-          : "${MAVEN_USERNAME:?Infisical must provide MAVEN_USERNAME}"
-          : "${MAVEN_PASSWORD:?Infisical must provide MAVEN_PASSWORD}"
-          : "${PUBLISH_TASK:?Set publish-task}"
-          export ORG_GRADLE_PROJECT_sneakyrpUsername="$MAVEN_USERNAME"
-          export ORG_GRADLE_PROJECT_sneakyrpPassword="$MAVEN_PASSWORD"
+          tasks=(build)
+          if [[ $PUBLISH == true ]]; then
+            : "${MAVEN_USERNAME:?Infisical must provide MAVEN_USERNAME}"
+            : "${MAVEN_PASSWORD:?Infisical must provide MAVEN_PASSWORD}"
+            : "${PUBLISH_TASK:?Set publish-task}"
+            export ORG_GRADLE_PROJECT_sneakyrpUsername="$MAVEN_USERNAME"
+            export ORG_GRADLE_PROJECT_sneakyrpPassword="$MAVEN_PASSWORD"
+            tasks+=("$PUBLISH_TASK")
+          fi
+          # Building and publishing share one Gradle run, so nothing may be uploaded until every
+          # project's build passed. Callers don't all declare that, and none do across modules.
+          init="$RUNNER_TEMP/publish-after-build.init.gradle"
+          cat > "$init" <<'GRADLE'
+          gradle.projectsEvaluated {
+              def projects = gradle.rootProject.allprojects
+              def builds = projects.findAll { 'build' in it.tasks.names }.collect { it.tasks.named('build') }
+              projects.each { project ->
+                  project.tasks.withType(PublishToMavenRepository).configureEach { dependsOn(builds) }
+              }
+          }
+          GRADLE
           lock="${GRADLE_USER_HOME:-$HOME/.gradle}/ci-gradle.lock"
           mkdir -p "$(dirname "$lock")"
-          flock "$lock" bash ./gradlew "$PUBLISH_TASK" --no-daemon --console=plain
+          flock "$lock" bash ./gradlew "${tasks[@]}" --init-script "$init" --no-daemon --console=plain
