@@ -7,9 +7,9 @@ Both shared workflows run on the organization's Linux x64 runner `alphaarcadeus`
 
 ## Skipping documentation-only pushes
 
-Both workflows start with a short `changes` job. On a `push`, it lists the files
-changed between `github.event.before` and the pushed commit. If every file matches
-the `skip-paths` input, the build/publish/deploy job is skipped. Defaults:
+Both workflows first check whether there is anything to do. On a `push`, they list the
+files changed between `github.event.before` and the pushed commit. If every file matches
+the `skip-paths` input, nothing is built, published or deployed. Defaults:
 
 ```yaml
 skip-paths: |
@@ -24,19 +24,32 @@ to always run. Other events (`workflow_dispatch`, `pull_request`), a branch's fi
 push, empty commits, and pushes whose previous commit can't be fetched (for example
 after a force-push) always run. Renames count as changes to both paths.
 
-The `changes` job writes its decision to the run's summary: on a skip, the list of
+The check writes its decision to the run's summary: on a skip, the list of
 documentation files that changed; otherwise, a one-line reason for running.
 
-A skipped run still finishes as `success`. The Mother-Mouse Discord bot reports it
-as skipped by finding the gate job, shown on GitHub as `<caller job> / changes`,
-and checking that every other job was skipped. If you rename the `changes` job,
-coordinate with Mother-Mouse-Discord so the bot keeps matching it.
+A skipped run still finishes as `success`. The Mother-Mouse Discord bot reports it as
+skipped by finding one of these names, so coordinate with Mother-Mouse-Discord before
+renaming either:
+
+- `gradle-publish.yml` checks in the first steps of its only job, so a push waits for one
+  runner, not two. On a skip, the step `Skip documentation-only push` runs instead of the
+  build.
+- `docker-deploy.yml` checks in a separate `changes` job, shown on GitHub as
+  `<caller job> / changes`. On a skip, every other job is skipped.
 
 ## Gradle publishing
 
-`.github/workflows/gradle-publish.yml` builds and checks with Temurin Java 25,
-then fetches `/Maven` from Infisical and publishes to the Sneakyrp repository.
+`.github/workflows/gradle-publish.yml` fetches `/Maven` from Infisical, then builds,
+checks and publishes to the Sneakyrp repository with Temurin Java 25.
 Projects must also configure their Java/Kotlin toolchains and bytecode targets to 25.
+
+Building and publishing are one Gradle run (`gradlew build <publish-task>`), which saves
+a second start and configuration. An init script written by the workflow makes every
+`PublishToMavenRepository` task depend on every project's `build`, so nothing is uploaded
+unless the whole build passed. Projects don't need to declare that themselves. Tests run
+with the publishing credentials in their environment; `publish: false` runs, such as
+pull request checks, never fetch them.
+
 On the shared self-hosted runner, Gradle invocations are serialized with `flock` on
 `$GRADLE_USER_HOME/ci-gradle.lock` so concurrent publishes from different repos do
 not contend on `caches/journal-1.lock`. The shared Gradle home is kept so jobs reuse
