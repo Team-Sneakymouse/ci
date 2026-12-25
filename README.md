@@ -53,8 +53,15 @@ pull request checks, never fetch them.
 Each self-hosted runner has its own persistent Gradle home and runs one job at a time, so
 jobs reuse its caches and distributions and builds on different runners need no lock.
 **Never point two runners at the same Gradle home:** Gradle, paperweight and Fabric Loom
-guard its caches with locks that don't work between containers. A new Gradle version is
-downloaded once per runner.
+guard its caches with locks that don't work between containers.
+
+Set up a new runner's Gradle home as a copy of an existing runner's, made while that runner
+is idle. An empty home fails builds in two ways:
+
+- It has no Gradle distributions, and the runners often cannot reach `services.gradle.org`.
+  For the same reason, if a build that needs a new Gradle version cannot download it, copy
+  that version's folder under `wrapper/dists/` from a runner that has it.
+- It has no [Maven read access](#maven-read-access), so our own artifacts don't resolve.
 
 ```yaml
 permissions:
@@ -115,8 +122,9 @@ Cloud or CI environment without a prompt: copy the init script into
 `ORG_GRADLE_PROJECT_sneakyrpReadUsername` and
 `ORG_GRADLE_PROJECT_sneakyrpReadPassword`.
 
-The Gradle home of every runner on `alphaarcadeus` already holds the script and a read
-token, so callers of `gradle-publish.yml` need nothing. A workflow on a
+On the self-hosted runners, the init script and a read token are part of each runner's Gradle
+home (see [Gradle publishing](#gradle-publishing)), so callers of `gradle-publish.yml` need
+nothing. A workflow on a
 GitHub-hosted runner has neither.
 
 ## Archiving a Maven artifact
