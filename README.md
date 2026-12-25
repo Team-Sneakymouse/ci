@@ -50,10 +50,11 @@ unless the whole build passed. Projects don't need to declare that themselves. T
 with the publishing credentials in their environment; `publish: false` runs, such as
 pull request checks, never fetch them.
 
-On the shared self-hosted runner, Gradle invocations are serialized with `flock` on
-`$GRADLE_USER_HOME/ci-gradle.lock` so concurrent publishes from different repos do
-not contend on `caches/journal-1.lock`. The shared Gradle home is kept so jobs reuse
-pre-seeded distributions (the runner often cannot reach `services.gradle.org`).
+Each self-hosted runner has its own persistent Gradle home and runs one job at a time, so
+jobs reuse its caches and distributions and builds on different runners need no lock.
+**Never point two runners at the same Gradle home:** Gradle, paperweight and Fabric Loom
+guard its caches with locks that don't work between containers. A new Gradle version is
+downloaded once per runner.
 
 ```yaml
 permissions:
@@ -114,8 +115,8 @@ Cloud or CI environment without a prompt: copy the init script into
 `ORG_GRADLE_PROJECT_sneakyrpReadUsername` and
 `ORG_GRADLE_PROJECT_sneakyrpReadPassword`.
 
-The shared runner `alphaarcadeus` already has the script and a read token in its
-Gradle home, so callers of `gradle-publish.yml` need nothing. A workflow on a
+The Gradle home of every runner on `alphaarcadeus` already holds the script and a read
+token, so callers of `gradle-publish.yml` need nothing. A workflow on a
 GitHub-hosted runner has neither.
 
 ## Archiving a Maven artifact
