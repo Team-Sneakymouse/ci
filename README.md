@@ -63,6 +63,14 @@ is idle. An empty home fails builds in two ways:
   that version's folder under `wrapper/dists/` from a runner that has it.
 - It has no [Maven read access](#maven-read-access), so our own artifacts don't resolve.
 
+Before the runner takes jobs, check its Maven read access:
+
+1. `init.d/sneakyrp-maven.init.gradle` exists in the new home, and its `gradle.properties` sets
+   `sneakyrpReadUsername` and `sneakyrpReadPassword`.
+2. In that runner's container, `./gradlew build --refresh-dependencies` passes for a plugin that
+   depends on one of our artifacts. Without `--refresh-dependencies`, the copied cache hides a
+   missing token.
+
 ```yaml
 permissions:
   contents: read
