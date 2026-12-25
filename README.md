@@ -67,9 +67,12 @@ Before the runner takes jobs, check its Maven read access:
 
 1. `init.d/sneakyrp-maven.init.gradle` exists in the new home, and its `gradle.properties` sets
    `sneakyrpReadUsername` and `sneakyrpReadPassword`.
-2. In that runner's container, `./gradlew build --refresh-dependencies` passes for a plugin that
-   depends on one of our artifacts. Without `--refresh-dependencies`, the copied cache hides a
-   missing token.
+2. In that runner's container, `https://maven.sneakyrp.com/api/auth/me` answers 200 with those
+   credentials (HTTP Basic). A passing build proves nothing: the copied cache and publicly
+   readable repositories hide a missing token.
+
+When running a paperweight build by hand in a runner, set `CI=true`, as real jobs do. Without
+it, paperweight decompiles Minecraft and the build is killed at the container's memory limit.
 
 ```yaml
 permissions:
