@@ -125,7 +125,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         if: steps.check.outputs.run == 'true'
         with:
-          # Runners keep a persistent shared Gradle home; skip the Actions cache round-trip.
+          # Each runner keeps its own persistent Gradle home; skip the Actions cache round-trip.
           cache-disabled: true
       - name: Validate Infisical configuration
         if: steps.check.outputs.run == 'true' && inputs.publish
@@ -145,10 +145,6 @@ jobs:
           project-slug: lords-of-minecraft
           env-slug: prod
           secret-path: /Maven
-      # GitHub concurrency groups are per-repository, so cross-repo publishes on the shared
-      # runner still race on GRADLE_USER_HOME caches/journal-1.lock. Serialize Gradle with
-      # flock on that home. Keep using the shared home — the runner often cannot re-download
-      # distributions from services.gradle.org.
       - name: Build and publish
         if: steps.check.outputs.run == 'true'
         env:
@@ -176,6 +172,4 @@ jobs:
               }
           }
           GRADLE
-          lock="${GRADLE_USER_HOME:-$HOME/.gradle}/ci-gradle.lock"
-          mkdir -p "$(dirname "$lock")"
-          flock "$lock" bash ./gradlew "${tasks[@]}" --init-script "$init" --no-daemon --console=plain
+          bash ./gradlew "${tasks[@]}" --init-script "$init" --no-daemon --console=plain

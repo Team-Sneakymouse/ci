@@ -50,10 +50,26 @@ unless the whole build passed. Projects don't need to declare that themselves. T
 with the publishing credentials in their environment; `publish: false` runs, such as
 pull request checks, never fetch them.
 
-On the shared self-hosted runner, Gradle invocations are serialized with `flock` on
-`$GRADLE_USER_HOME/ci-gradle.lock` so concurrent publishes from different repos do
-not contend on `caches/journal-1.lock`. The shared Gradle home is kept so jobs reuse
-pre-seeded distributions (the runner often cannot reach `services.gradle.org`).
+Each self-hosted runner has its own persistent Gradle home and runs one job at a time, so
+jobs reuse its caches and distributions and builds on different runners need no lock.
+**Never point two runners at the same Gradle home:** Gradle, paperweight and Fabric Loom
+guard its caches with locks that don't work between containers.
+
+Set up a new runner's Gradle home as a copy of an existing runner's, made while that runner
+is idle. An empty home fails builds in two ways:
+
+- It has no Gradle distributions, and the runners often cannot reach `services.gradle.org`.
+  For the same reason, if a build that needs a new Gradle version cannot download it, copy
+  that version's folder under `wrapper/dists/` from a runner that has it.
+- It has no [Maven read access](#maven-read-access), so our own artifacts don't resolve.
+
+Before the runner takes jobs, check its Maven read access:
+
+1. `init.d/sneakyrp-maven.init.gradle` exists in the new home, and its `gradle.properties` sets
+   `sneakyrpReadUsername` and `sneakyrpReadPassword`.
+2. In that runner's container, `./gradlew build --refresh-dependencies` passes for a plugin that
+   depends on one of our artifacts. Without `--refresh-dependencies`, the copied cache hides a
+   missing token.
 
 ```yaml
 permissions:
@@ -114,8 +130,9 @@ Cloud or CI environment without a prompt: copy the init script into
 `ORG_GRADLE_PROJECT_sneakyrpReadUsername` and
 `ORG_GRADLE_PROJECT_sneakyrpReadPassword`.
 
-The shared runner `alphaarcadeus` already has the script and a read token in its
-Gradle home, so callers of `gradle-publish.yml` need nothing. A workflow on a
+On the self-hosted runners, the init script and a read token are part of each runner's Gradle
+home (see [Gradle publishing](#gradle-publishing)), so callers of `gradle-publish.yml` need
+nothing. A workflow on a
 GitHub-hosted runner has neither.
 
 ## Archiving a Maven artifact
