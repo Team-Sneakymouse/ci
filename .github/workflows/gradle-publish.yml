@@ -145,6 +145,17 @@ jobs:
           project-slug: lords-of-minecraft
           env-slug: prod
           secret-path: /Maven
+      # This repository at the commit of the workflow that is running, for its gradle/ folder. It goes into .git, where
+      # the caller's build and its git status don't see it.
+      - name: Fetch the class-access check
+        if: steps.check.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .git/shared-ci
+          sparse-checkout: gradle
+          persist-credentials: false
       - name: Build and publish
         if: steps.check.outputs.run == 'true'
         env:
@@ -172,4 +183,6 @@ jobs:
               }
           }
           GRADLE
-          bash ./gradlew "${tasks[@]}" --init-script "$init" --no-daemon --console=plain
+          # Part of every build, so it also stops the publishing: see "Class access" in the README.
+          access="$GITHUB_WORKSPACE/.git/shared-ci/gradle/class-access.init.gradle"
+          bash ./gradlew "${tasks[@]}" --init-script "$init" --init-script "$access" --no-daemon --console=plain

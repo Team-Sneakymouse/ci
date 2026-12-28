@@ -1,0 +1,29 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+    paths: ['gradle/**', '.github/workflows/check.yml']
+  pull_request:
+    paths: ['gradle/**', '.github/workflows/check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  class-access:
+    runs-on: ["self-hosted", "Linux", "X64", "alphaarcadeus"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Test the class-access check
+        run: |
+          version=2.2
+          sum=1467931448a0817696ae2805b7b8b20bfb082652bf9c4efaed528930dc49389b
+          curl -sSfo "$RUNNER_TEMP/snakeyaml.jar" "https://repo1.maven.org/maven2/org/yaml/snakeyaml/$version/snakeyaml-$version.jar"
+          echo "$sum  $RUNNER_TEMP/snakeyaml.jar" | sha256sum -c -
+          java -cp "$RUNNER_TEMP/snakeyaml.jar" gradle/ClassAccessTest.java
