@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -49,6 +50,9 @@ import org.yaml.snakeyaml.Yaml;
  */
 public final class ClassAccess {
     static final String PAPER = "paper-plugin.yml", BUKKIT = "plugin.yml";
+
+    /** The words Paper reads as false. */
+    private static final Pattern FALSE = Pattern.compile("(?i)false|no|off|n|f|0");
 
     /** FastAsyncWorldEdit provides the name WorldEdit, so either reaches it. */
     private static final List<String> WORLD_EDIT = List.of("WorldEdit", "FastAsyncWorldEdit");
@@ -112,18 +116,22 @@ public final class ClassAccess {
 
     /** A plugin's own word: its name, the names it provides, and per declared plugin whether its classes are joined. */
     record Descriptor(String file, String name, List<String> provides, Map<String, Boolean> declared) {
-        /** Whether this is one of the plugins or joins the classes of one. Our own names come from packages, so case doesn't count. */
-        boolean reaches(List<String> plugins) {
-            return plugins.stream().anyMatch(p -> p.equalsIgnoreCase(name)
-                    || declared.entrySet().stream().anyMatch(d -> d.getValue() && d.getKey().equalsIgnoreCase(p)));
+        /** Whether the class comes from this plugin or from one whose classes it joins. */
+        boolean reaches(Holder holder) {
+            BiPredicate<String, String> same = holder.guessed() ? String::equalsIgnoreCase : String::equals;
+            return holder.plugins().stream().anyMatch(p -> same.test(p, name)
+                    || declared.entrySet().stream().anyMatch(d -> d.getValue() && same.test(p, d.getKey())));
         }
     }
 
     /** An artifact of the compile classpath: the names of its plugin (any of them will do), or none for a library. */
     record Owner(String artifact, List<String> plugins) {}
 
-    /** Where a class comes from: the names of its plugin (any of them will do), or else the library, or neither when unknown. */
-    record Holder(List<String> plugins, String library) {}
+    /**
+     * Where a class comes from: the names of its plugin (any of them will do), or else the library, or neither when unknown.
+     * A {@code guessed} name is the one in the package, whose spelling can differ from the plugin's.
+     */
+    record Holder(List<String> plugins, boolean guessed, String library) {}
 
     /** The classes a jar uses, each with one of the classes that use it. */
     record Uses(Map<String, String> typed, Map<String, String> byName, Map<String, String> byLoader) {}
@@ -175,7 +183,7 @@ public final class ClassAccess {
         for (Map<String, String> used : List.of(uses.typed(), uses.byName(), uses.byLoader())) {
             used.keySet().removeIf(name -> own.contains(name) || SERVER.matcher(name).matches());
         }
-        Map<List<String>, Map<String, String>> undeclared = new LinkedHashMap<>();
+        Map<Holder, Map<String, String>> undeclared = new LinkedHashMap<>();
         Map<String, String> unknown = new TreeMap<>(), byLoader = new TreeMap<>(), libraries = new TreeMap<>();
         List<String> notes = new ArrayList<>();
         Map<String, String> needed = new TreeMap<>(uses.byName());
@@ -184,11 +192,11 @@ public final class ClassAccess {
             Holder holder = holder(name, owners.getOrDefault(name, List.of()));
             if (holder.library() != null) libraries.putIfAbsent(holder.library(), name);
             else if (holder.plugins().isEmpty()) unknown.put(name, user);
-            else if (!plugin.reaches(holder.plugins())) undeclared.computeIfAbsent(holder.plugins(), n -> new TreeMap<>()).putIfAbsent(name, user);
+            else if (!plugin.reaches(holder)) undeclared.computeIfAbsent(holder, n -> new TreeMap<>()).putIfAbsent(name, user);
         });
         uses.byLoader().forEach((name, user) -> {
             Holder holder = holder(name, owners.getOrDefault(name, List.of()));
-            if (holder.library() == null && !plugin.reaches(holder.plugins())) byLoader.put(name, user);
+            if (holder.library() == null && !plugin.reaches(holder)) byLoader.put(name, user);
         });
         List<String> violations = undeclared.entrySet().stream().map(e -> violation(plugin, e.getKey(), e.getValue())).toList();
         libraries.forEach((artifact, name) -> notes.add("Not checked: " + artifact + " (for example " + dots(name)
@@ -202,18 +210,21 @@ public final class ClassAccess {
         return new Result(plugin, violations, notes);
     }
 
-    /** Our packages carry the plugin's name: {@code com.sneakyweather.api}, {@code com.sneakymouse.sneakyracials}. */
-    private static final Pattern OURS = Pattern.compile("(?:com|net|ca/bungo)/(?:sneakymouse/)?((?!sneakymouse/)sneaky[a-z0-9]+)/.*");
+    /**
+     * Our packages carry the plugin's name: {@code com.sneakyweather.api}, {@code com.sneakymouse.sneakyracials},
+     * {@code com.danidipp.sneakymail}. {@code com.sneakyrp} holds what isn't a plugin of its name.
+     */
+    private static final Pattern OURS = Pattern.compile("(?!.*\\bsneakyrp/)(?:[a-z]+/){1,3}?((?!sneakymouse/)sneaky[a-z0-9]+)/.*");
 
     private static Holder holder(String name, List<Owner> owners) {
         List<String> plugins = owners.stream().flatMap(o -> o.plugins().stream()).distinct().toList();
-        boolean library = owners.stream().anyMatch(o -> o.plugins().isEmpty());
-        if (!plugins.isEmpty() && !library) return new Holder(plugins, null);
+        String library = owners.stream().filter(o -> o.plugins().isEmpty()).map(Owner::artifact).findFirst().orElse(null);
+        if (!plugins.isEmpty() && library == null) return new Holder(plugins, false, null);
         // Nothing on the classpath says which plugin it is, but its package may.
-        for (Map.Entry<String, List<String>> known : PACKAGES.entrySet()) if (name.startsWith(known.getKey())) return new Holder(known.getValue(), null);
-        if (library) return new Holder(List.of(), owners.stream().filter(o -> o.plugins().isEmpty()).findFirst().orElseThrow().artifact());
+        for (Map.Entry<String, List<String>> known : PACKAGES.entrySet()) if (name.startsWith(known.getKey())) return new Holder(known.getValue(), false, null);
+        if (library != null) return new Holder(List.of(), false, library);
         Matcher ours = OURS.matcher(name);
-        return new Holder(ours.matches() ? List.of(ours.group(1)) : List.of(), null);
+        return ours.matches() ? new Holder(List.of(ours.group(1)), true, null) : new Holder(List.of(), false, null);
     }
 
     private static String listed(Map<String, String> classes) {
@@ -221,16 +232,18 @@ public final class ClassAccess {
                 + (classes.size() > 5 ? " and " + (classes.size() - 5) + " more" : "") + ".";
     }
 
-    private static String violation(Descriptor plugin, List<String> owners, Map<String, String> classes) {
-        String declared = plugin.declared().keySet().stream().filter(d -> owners.stream().anyMatch(d::equalsIgnoreCase)).findFirst().orElse(null);
+    private static String violation(Descriptor plugin, Holder holder, Map<String, String> classes) {
+        List<String> owners = holder.plugins();
+        String declared = plugin.declared().keySet().stream()
+                .filter(d -> owners.stream().anyMatch(o -> holder.guessed() ? d.equalsIgnoreCase(o) : d.equals(o))).findFirst().orElse(null);
         String owner = declared != null ? declared : owners.getFirst();
         StringBuilder text = new StringBuilder(plugin.name() + " uses classes of " + String.join(" or ", owners)
                 + (declared != null ? ", which its " + plugin.file() + " declares without access to its classes" : ", which its " + plugin.file() + " doesn't declare") + ":\n");
         classes.entrySet().stream().limit(5).forEach(e -> text.append("  ").append(dots(e.getKey())).append(" (in ").append(e.getValue()).append(")\n"));
         if (classes.size() > 5) text.append("  and ").append(classes.size() - 5).append(" more\n");
+        if (holder.guessed() && declared == null) text.append("(The name is from the package: write it as the plugin does.)\n");
         if (plugin.file().equals(BUKKIT)) return text.append("Add ").append(owner).append(" to softdepend.").toString();
         if (declared != null) return text.append("Set join-classpath: true for ").append(owner).append(" under dependencies.server.").toString();
-        if (owner.startsWith("sneaky")) text.append("(Known from the package only: write the name as the plugin does.)\n");
         return text.append("Add under dependencies.server (load: BEFORE only if startup or shutdown calls it):\n  ").append(owner)
                 .append(":\n    load: OMIT\n    required: false\n    join-classpath: true").toString();
     }
@@ -271,12 +284,12 @@ public final class ClassAccess {
             if (file.equals(PAPER)) {
                 if (yaml.get("dependencies") instanceof Map<?, ?> all && all.get("server") instanceof Map<?, ?> server) {
                     server.forEach((name, settings) -> declared.put(String.valueOf(name),
-                            !(settings instanceof Map<?, ?> s) || !"false".equalsIgnoreCase(String.valueOf(s.get("join-classpath")))));
+                            !(settings instanceof Map<?, ?> s) || !FALSE.matcher(String.valueOf(s.get("join-classpath"))).matches()));
                 }
             } else {
                 for (String key : List.of("depend", "softdepend")) for (String name : strings(yaml.get(key))) declared.put(name, true);
             }
-            return new Descriptor(file, String.valueOf(yaml.get("name")), strings(yaml.get("provides")), declared);
+            return new Descriptor(file, String.valueOf(yaml.get("name")), yaml.get("provides") instanceof String one ? List.of(one) : strings(yaml.get("provides")), declared);
         }
         return null;
     }
