@@ -200,7 +200,8 @@ public final class ClassAccess {
         });
         uses.byLoader().forEach((name, user) -> {
             Holder holder = holder(name, owners.getOrDefault(name, List.of()));
-            if (holder.library() == null && !plugin.reaches(holder)) byLoader.put(name, user);
+            if (holder.library() != null) libraries.putIfAbsent(holder.library(), name);
+            else if (!plugin.reaches(holder)) byLoader.put(name, user);
         });
         List<String> violations = undeclared.entrySet().stream().map(e -> violation(plugin, e.getKey(), e.getValue())).toList();
         libraries.forEach((artifact, name) -> notes.add("Not checked: " + artifact + " (for example " + dots(name)

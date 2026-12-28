@@ -79,6 +79,8 @@ public class ClassAccessTest {
                 ClassAccess.Result r = check(withPool, paper(""), usesPool);
                 equal(List.of(), r.violations());
                 contains(r.notes().getFirst(), "Not checked: com.lib:pool (for example com.lib.Pool)");
+                r = check(withPool, paper(""), "package me; public class Main { Object f(ClassLoader l) throws Exception { return l.loadClass(\"com.lib.Pool\"); } }");
+                contains(r.notes().getFirst(), "Not checked: com.lib:pool (for example com.lib.Pool)");
             });
             test("an API artifact without a descriptor belongs to its plugin", () -> {
                 String usesMap = "package me; public abstract class Main { abstract com.map.Map map(); }";
