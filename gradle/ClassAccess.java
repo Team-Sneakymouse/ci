@@ -50,11 +50,17 @@ import org.yaml.snakeyaml.Yaml;
 public final class ClassAccess {
     static final String PAPER = "paper-plugin.yml", BUKKIT = "plugin.yml";
 
-    /** API and split-off artifacts without a plugin descriptor, by group:name or whole group: the plugins that hold their classes. */
+    /** FastAsyncWorldEdit provides the name WorldEdit, so either reaches it. */
+    private static final List<String> WORLD_EDIT = List.of("WorldEdit", "FastAsyncWorldEdit");
+
+    /**
+     * The plugins that hold the classes of an artifact, by group:name or whole group: for API and split-off artifacts without
+     * a plugin descriptor, and for plugins whose classes another one has too.
+     */
     static final Map<String, List<String>> KNOWN = Map.ofEntries(
-            Map.entry("com.sk89q.worldedit", List.of("WorldEdit", "FastAsyncWorldEdit")),
-            Map.entry("com.sk89q.worldedit.worldedit-libs", List.of("WorldEdit", "FastAsyncWorldEdit")),
-            Map.entry("com.fastasyncworldedit", List.of("WorldEdit", "FastAsyncWorldEdit")),
+            Map.entry("com.sk89q.worldedit", WORLD_EDIT),
+            Map.entry("com.sk89q.worldedit.worldedit-libs", WORLD_EDIT),
+            Map.entry("com.fastasyncworldedit", WORLD_EDIT),
             Map.entry("com.sk89q.worldguard", List.of("WorldGuard")),
             Map.entry("com.sk89q.worldguard.worldguard-libs", List.of("WorldGuard")),
             Map.entry("com.ticxo.modelengine", List.of("ModelEngine")),
@@ -74,12 +80,12 @@ public final class ClassAccess {
             Map.entry("io.github.team-sneakymouse:sneakycharactermanager-common", List.of("SneakyCharacterManager")),
             Map.entry("io.github.team-sneakymouse:SneakyDiagnostics-API", List.of("SneakyDiagnostics")));
 
-    /** The owners of well-known packages, for classes that nothing on the compile classpath holds (bundled code, reflection). */
+    /** The owners of well-known packages, for classes whose plugin the compile classpath doesn't tell (bundled code, reflection). */
     static final Map<String, List<String>> PACKAGES = Map.ofEntries(
             Map.entry("me/clip/placeholderapi/", List.of("PlaceholderAPI")),
             Map.entry("net/milkbowl/vault/", List.of("Vault")),
-            Map.entry("com/sk89q/worldedit/", List.of("WorldEdit", "FastAsyncWorldEdit")),
-            Map.entry("com/fastasyncworldedit/", List.of("WorldEdit", "FastAsyncWorldEdit")),
+            Map.entry("com/sk89q/worldedit/", WORLD_EDIT),
+            Map.entry("com/fastasyncworldedit/", WORLD_EDIT),
             Map.entry("com/sk89q/worldguard/", List.of("WorldGuard")),
             Map.entry("com/nisovin/magicspells/", List.of("MagicSpells")),
             Map.entry("io/lumine/mythic/", List.of("MythicMobs")),
@@ -99,16 +105,25 @@ public final class ClassAccess {
      */
     private static final Pattern SERVER = Pattern.compile("(?:java|javax|jdk|sun|com/sun|org/w3c|org/xml|org/ietf|netscape"
             + "|org/bukkit|org/spigotmc|io/papermc/paper|com/destroystokyo/paper|co/aikar/timings|co/aikar/util|net/minecraft|com/mojang|ca/spottedleaf"
-            + "|net/kyori|net/md_5/bungee|com/google/(?:common|gson|errorprone|j2objc|protobuf|thirdparty)|com/lmax/disruptor|com/mysql|com/velocitypowered"
+            + "|net/kyori|net/md_5/bungee|com/azure/json|com/github/luben/zstd|com/google/(?:common|gson|errorprone|j2objc|protobuf|thirdparty)|com/lmax/disruptor|com/microsoft/aad/msal4j|com/mysql|com/velocitypowered"
             + "|io/leangen/geantyref|io/netty|it/unimi/dsi|joptsimple|me/lucko/spark|net/jpountz|net/minecrell/terminalconsole"
             + "|org/apache/(?:commons/(?:codec|io|lang|lang3|logging)|http|logging|maven)|org/codehaus/plexus|org/eclipse/(?:aether|sisu)|org/intellij|org/jetbrains/annotations"
-            + "|org/jline|org/joml|org/json/simple|org/jspecify|org/objectweb/asm|org/slf4j|org/spongepowered/configurate|org/sqlite|org/yaml/snakeyaml|oshi)/.*");
+            + "|org/jline|org/joml|org/json/simple|org/jspecify|org/objectweb/asm|org/slf4j|org/sonatype/inject|org/spongepowered/configurate|org/sqlite|org/yaml/snakeyaml|oshi)/.*");
 
     /** A plugin's own word: its name, the names it provides, and per declared plugin whether its classes are joined. */
-    record Descriptor(String file, String name, List<String> provides, Map<String, Boolean> declared) {}
+    record Descriptor(String file, String name, List<String> provides, Map<String, Boolean> declared) {
+        /** Whether this is one of the plugins or joins the classes of one. Our own names come from packages, so case doesn't count. */
+        boolean reaches(List<String> plugins) {
+            return plugins.stream().anyMatch(p -> p.equalsIgnoreCase(name)
+                    || declared.entrySet().stream().anyMatch(d -> d.getValue() && d.getKey().equalsIgnoreCase(p)));
+        }
+    }
 
-    /** What on the compile classpath holds a class: the names of its plugin (any of them will do), or none for a library. */
+    /** An artifact of the compile classpath: the names of its plugin (any of them will do), or none for a library. */
     record Owner(String artifact, List<String> plugins) {}
+
+    /** Where a class comes from: the names of its plugin (any of them will do), or else the library, or neither when unknown. */
+    record Holder(List<String> plugins, String library) {}
 
     /** The classes a jar uses, each with one of the classes that use it. */
     record Uses(Map<String, String> typed, Map<String, String> byName, Map<String, String> byLoader) {}
@@ -157,33 +172,24 @@ public final class ClassAccess {
             own = classes(zip);
             uses = uses(zip);
         }
+        for (Map<String, String> used : List.of(uses.typed(), uses.byName(), uses.byLoader())) {
+            used.keySet().removeIf(name -> own.contains(name) || SERVER.matcher(name).matches());
+        }
         Map<List<String>, Map<String, String>> undeclared = new LinkedHashMap<>();
         Map<String, String> unknown = new TreeMap<>(), byLoader = new TreeMap<>(), libraries = new TreeMap<>();
         List<String> notes = new ArrayList<>();
-        for (Map<String, String> used : List.of(uses.typed(), uses.byName(), uses.byLoader())) {
-            for (Map.Entry<String, String> use : used.entrySet()) {
-                String name = use.getKey();
-                if (own.contains(name) || SERVER.matcher(name).matches()) continue;
-                List<Owner> holders = owners.getOrDefault(name, PACKAGES.entrySet().stream().filter(p -> name.startsWith(p.getKey()))
-                        .map(p -> new Owner(p.getKey(), p.getValue())).toList());
-                if (holders.isEmpty()) {
-                    unknown.put(name, use.getValue());
-                    continue;
-                }
-                List<Owner> plugins = holders.stream().filter(o -> !o.plugins().isEmpty()).toList();
-                if (plugins.size() < holders.size()) {
-                    holders.stream().filter(o -> o.plugins().isEmpty()).forEach(o -> libraries.putIfAbsent(o.artifact(), name));
-                    continue;
-                }
-                List<String> names = plugins.stream().flatMap(o -> o.plugins().stream()).distinct().toList();
-                if (names.stream().anyMatch(n -> n.equals(plugin.name()) || plugin.declared().getOrDefault(n, false))) continue;
-                if (used == uses.byLoader()) {
-                    byLoader.put(name, use.getValue());
-                } else {
-                    undeclared.computeIfAbsent(names, n -> new TreeMap<>()).putIfAbsent(name, use.getValue());
-                }
-            }
-        }
+        Map<String, String> needed = new TreeMap<>(uses.byName());
+        needed.putAll(uses.typed());
+        needed.forEach((name, user) -> {
+            Holder holder = holder(name, owners.getOrDefault(name, List.of()));
+            if (holder.library() != null) libraries.putIfAbsent(holder.library(), name);
+            else if (holder.plugins().isEmpty()) unknown.put(name, user);
+            else if (!plugin.reaches(holder.plugins())) undeclared.computeIfAbsent(holder.plugins(), n -> new TreeMap<>()).putIfAbsent(name, user);
+        });
+        uses.byLoader().forEach((name, user) -> {
+            Holder holder = holder(name, owners.getOrDefault(name, List.of()));
+            if (holder.library() == null && !plugin.reaches(holder.plugins())) byLoader.put(name, user);
+        });
         List<String> violations = undeclared.entrySet().stream().map(e -> violation(plugin, e.getKey(), e.getValue())).toList();
         libraries.forEach((artifact, name) -> notes.add("Not checked: " + artifact + " (for example " + dots(name)
                 + ") is neither bundled nor known to belong to a plugin. If a plugin holds its classes, add it to KNOWN in ci's gradle/ClassAccess.java."));
@@ -196,13 +202,27 @@ public final class ClassAccess {
         return new Result(plugin, violations, notes);
     }
 
+    /** Our packages carry the plugin's name: {@code com.sneakyweather.api}, {@code com.sneakymouse.sneakyracials}. */
+    private static final Pattern OURS = Pattern.compile("(?:com|net|ca/bungo)/(?:sneakymouse/)?((?!sneakymouse/)sneaky[a-z0-9]+)/.*");
+
+    private static Holder holder(String name, List<Owner> owners) {
+        List<String> plugins = owners.stream().flatMap(o -> o.plugins().stream()).distinct().toList();
+        boolean library = owners.stream().anyMatch(o -> o.plugins().isEmpty());
+        if (!plugins.isEmpty() && !library) return new Holder(plugins, null);
+        // Nothing on the classpath says which plugin it is, but its package may.
+        for (Map.Entry<String, List<String>> known : PACKAGES.entrySet()) if (name.startsWith(known.getKey())) return new Holder(known.getValue(), null);
+        if (library) return new Holder(List.of(), owners.stream().filter(o -> o.plugins().isEmpty()).findFirst().orElseThrow().artifact());
+        Matcher ours = OURS.matcher(name);
+        return new Holder(ours.matches() ? List.of(ours.group(1)) : List.of(), null);
+    }
+
     private static String listed(Map<String, String> classes) {
         return classes.entrySet().stream().limit(5).map(e -> dots(e.getKey()) + " (in " + e.getValue() + ")").collect(Collectors.joining(", "))
                 + (classes.size() > 5 ? " and " + (classes.size() - 5) + " more" : "") + ".";
     }
 
     private static String violation(Descriptor plugin, List<String> owners, Map<String, String> classes) {
-        String declared = owners.stream().filter(plugin.declared()::containsKey).findFirst().orElse(null);
+        String declared = plugin.declared().keySet().stream().filter(d -> owners.stream().anyMatch(d::equalsIgnoreCase)).findFirst().orElse(null);
         String owner = declared != null ? declared : owners.getFirst();
         StringBuilder text = new StringBuilder(plugin.name() + " uses classes of " + String.join(" or ", owners)
                 + (declared != null ? ", which its " + plugin.file() + " declares without access to its classes" : ", which its " + plugin.file() + " doesn't declare") + ":\n");
@@ -210,6 +230,7 @@ public final class ClassAccess {
         if (classes.size() > 5) text.append("  and ").append(classes.size() - 5).append(" more\n");
         if (plugin.file().equals(BUKKIT)) return text.append("Add ").append(owner).append(" to softdepend.").toString();
         if (declared != null) return text.append("Set join-classpath: true for ").append(owner).append(" under dependencies.server.").toString();
+        if (owner.startsWith("sneaky")) text.append("(Known from the package only: write the name as the plugin does.)\n");
         return text.append("Add under dependencies.server (load: BEFORE only if startup or shutdown calls it):\n  ").append(owner)
                 .append(":\n    load: OMIT\n    required: false\n    join-classpath: true").toString();
     }
@@ -297,7 +318,7 @@ public final class ClassAccess {
                 add(uses.typed(), method.methodType().stringValue(), user);
                 method.findAttribute(Attributes.exceptions()).ifPresent(e -> e.exceptions().forEach(c -> add(uses.typed(), c, user)));
                 method.code().ifPresent(code -> {
-                    code.forEach(element -> named(element, uses.typed(), user));
+                    code.forEach(element -> addNamed(element, uses.typed(), user));
                     lookups(code, user, uses);
                 });
             }
@@ -306,7 +327,7 @@ public final class ClassAccess {
     }
 
     /** The classes an instruction or catch clause names itself. */
-    private static void named(CodeElement element, Map<String, String> uses, String user) {
+    private static void addNamed(CodeElement element, Map<String, String> uses, String user) {
         switch (element) {
             case TypeCheckInstruction i -> add(uses, i.type(), user);
             case NewObjectInstruction i -> add(uses, i.className(), user);

@@ -123,6 +123,19 @@ public class ClassAccessTest {
                 contains(check(classpath, paper(""), lookup).violations().getFirst(), "classes of PlaceholderAPI");
                 equal(List.of(), check(classpath, paper("PlaceholderAPI: { load: BEFORE }"), lookup).violations());
             });
+            test("a well-known package also tells when only a library jar without a descriptor holds the class", () -> {
+                Path spells = jar("spells.jar", Map.of(), "com.nisovin.magicspells.Spell", "package com.nisovin.magicspells; public class Spell {}");
+                contains(check(Map.of(spells, "com.github.x:MagicSpells"), paper(""),
+                        "package me; public class Main { Object o = new com.nisovin.magicspells.Spell(); }").violations().getFirst(), "classes of MagicSpells");
+            });
+            test("our packages carry the plugin's name, whatever its spelling", () -> {
+                for (String name : List.of("com.sneakyweather.api.WeatherApi", "com.sneakymouse.sneakyweather.WeatherApi", "ca.bungo.sneakyweather.WeatherApi")) {
+                    String lookup = "package me; public class Main { Object f() throws Exception { return Class.forName(\"" + name + "\"); } }";
+                    contains(check(classpath, paper(""), lookup).violations().getFirst(), "classes of sneakyweather");
+                    contains(check(classpath, paper("SneakyWeather: { join-classpath: false }"), lookup).violations().getFirst(), "Set join-classpath: true for SneakyWeather");
+                    equal(List.of(), check(classpath, paper("SneakyWeather: { load: OMIT }"), lookup).violations());
+                }
+            });
             test("plugin.yml: found, but main() only warns; paper-plugin.yml wins when both are there", () -> {
                 equal("plugin.yml", check(classpath, Map.of("plugin.yml", "name: Mine\n"), usesShop).plugin().file());
                 equal(List.of(), check(classpath, Map.of("plugin.yml", "name: Mine\nsoftdepend: [Shops]\n"), usesShop).violations());

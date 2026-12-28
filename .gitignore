@@ -1,0 +1,3 @@
+gradle/smoke/build/
+gradle/smoke/.gradle/
+*.log
