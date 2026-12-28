@@ -85,7 +85,7 @@ public class ClassAccessTest {
                 equal(List.of(), check(classpath, paper("dynmap: { join-classpath: true }"), usesMap).violations());
             });
             test("types of fields, parameters, arrays and calls count; annotations and generics don't", () -> {
-                for (String body : List.of("com.shops.Shop shop;", "void f(com.shops.Shop s) {}", "com.shops.Shop[][] f() { return null; }",
+                for (String body : List.of("com.shops.Shop shop;", "void f(com.shops.Shop s) {}", "void f() throws com.shops.Shop {}", "com.shops.Shop[][] f() { return null; }",
                         "Runnable r = com.shops.Shop::open;", "boolean f(Object o) { return o instanceof com.shops.Shop; }", "Object o = com.shops.Shop.Item.class;",
                         "Object o = new com.shops.Shop.Item[1];", "Object o = new com.shops.Shop.Item[1][1];", "Object o = new com.shops.Shop.Listener() {};",
                         "void f() { try { f(); } catch (com.shops.Shop e) {} }", "int f(Object o) { return switch (o) { case com.shops.Shop.Item i -> 1; default -> 2; }; }")) {

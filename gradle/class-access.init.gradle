@@ -22,10 +22,10 @@ gradle.projectsEvaluated {
             group = 'verification'
             description = 'Checks that the plugin declares every plugin whose classes it uses.'
             // What gets published and what is built: a project may publish only its API. Looked up here, because it makes the jar
-            // tasks, which may resolve configurations.
+            // tasks, which may resolve configurations. Beside a shadowJar, the plain jar is only a step on the way.
             def published = project.extensions.findByName('publishing')?.publications?.withType(MavenPublication)
                 ?.collectMany { it.artifacts.findAll { a -> a.extension == 'jar' && !a.classifier } } ?: []
-            def built = ['shadowJar', 'jar'].findAll { it in project.tasks.names }.collect { project.tasks.named(it).get() }.findAll { it.enabled }
+            def built = ['shadowJar', 'jar'].findAll { it in project.tasks.names }.collect { project.tasks.named(it).get() }.findAll { it.enabled }.take(1)
             def jars = project.files(published.collect { a -> project.files(a.file).builtBy(a) }, built)
             dependsOn(jars, classpath)
             doLast {

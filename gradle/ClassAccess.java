@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
@@ -294,6 +295,7 @@ public final class ClassAccess {
             model.fields().forEach(f -> add(uses.typed(), f.fieldType().stringValue(), user));
             for (MethodModel method : model.methods()) {
                 add(uses.typed(), method.methodType().stringValue(), user);
+                method.findAttribute(Attributes.exceptions()).ifPresent(e -> e.exceptions().forEach(c -> add(uses.typed(), c, user)));
                 method.code().ifPresent(code -> {
                     code.forEach(element -> named(element, uses.typed(), user));
                     lookups(code, user, uses);
