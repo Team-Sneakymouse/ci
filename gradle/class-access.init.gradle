@@ -1,0 +1,52 @@
+// Runs ClassAccess.java (beside this file) on every plugin jar a build makes, as part of `build`: README.md, "Class access".
+// CLASS_ACCESS=warn reports without failing.
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.publish.maven.MavenPublication
+import java.util.zip.ZipFile
+
+def checker = new File(gradle.startParameter.initScripts.find { it.name == 'class-access.init.gradle' }.parentFile, 'ClassAccess.java')
+def warnOnly = System.getenv('CLASS_ACCESS') == 'warn'
+
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects.each { project ->
+        def classpath = project.configurations.findByName('compileClasspath')
+        if (classpath == null || !('build' in project.tasks.names)) return
+        def libraries = classpath.incoming.artifacts.resolvedArtifacts.map { all ->
+            all.collect { a ->
+                def id = a.id.componentIdentifier
+                "lib\t${id instanceof ModuleComponentIdentifier ? "$id.group:$id.module" : id.displayName}\t$a.file".toString()
+            }
+        }
+        def inputs = new File(project.layout.buildDirectory.get().asFile, 'tmp/classAccess/inputs.txt')
+        def check = project.tasks.register('classAccess') {
+            group = 'verification'
+            description = 'Checks that the plugin declares every plugin whose classes it uses.'
+            // What gets published and what is built: a project may publish only its API. Looked up here, because it makes the jar
+            // tasks, which may resolve configurations. Beside a shadowJar, the plain jar is only a step on the way.
+            def published = project.extensions.findByName('publishing')?.publications?.withType(MavenPublication)
+                ?.collectMany { it.artifacts.findAll { a -> a.extension == 'jar' && !a.classifier } } ?: []
+            def built = ['shadowJar', 'jar'].findAll { it in project.tasks.names }.collect { project.tasks.named(it).get() }.findAll { it.enabled }.take(1)
+            def jars = project.files(published.collect { a -> project.files(a.file).builtBy(a) }, built)
+            dependsOn(jars, classpath)
+            doLast {
+                def plugins = jars.files.findAll { it.isFile() && new ZipFile(it).withCloseable { z -> z.getEntry('paper-plugin.yml') ?: z.getEntry('plugin.yml') } }
+                if (!plugins) return
+                def lines = libraries.get()
+                def yaml = lines.find { it.startsWith('lib\torg.yaml:snakeyaml\t') }
+                if (yaml == null) {
+                    println '::notice title=Class access::Not checked in this project: snakeyaml, which comes with paper-api, is not on its compile classpath.'
+                    return
+                }
+                inputs.parentFile.mkdirs()
+                inputs.setText((plugins.collect { "jar\t$it".toString() } + lines).join('\n'), 'UTF-8')
+                def java = new File(System.getProperty('java.home'), 'bin/java').path
+                def process = new ProcessBuilder(java, '-cp', yaml.split('\t')[2], checker.path, inputs.path).redirectErrorStream(true).start()
+                process.inputStream.eachLine('UTF-8') { println it }
+                if (process.waitFor() != 0 && !warnOnly) {
+                    throw new GradleException('The plugin uses classes of plugins it does not declare in paper-plugin.yml (see above).')
+                }
+            }
+        }
+        project.tasks.named('build') { dependsOn(check) }
+    }
+}

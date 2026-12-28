@@ -104,6 +104,37 @@ publication. CraftEngine uses `integration` and its existing self-hosted runner.
 Diagnostics publishes its API, plugin and Ignite companion together with the same
 commit-derived version; its separate API release workflow is removed.
 
+### Class access
+
+Paper gives a plugin with a `paper-plugin.yml` another plugin's classes only when it declares that plugin under
+`dependencies.server` with `join-classpath: true` (the default when the entry leaves it out). A missing declaration is a
+`NoClassDefFoundError` when a player first uses the feature, or goes unnoticed because some other dependency brings the
+classes along. So `build` includes the task `classAccess`: it reads every class in the built plugin jar and fails, before
+anything is published, when it uses a class of a plugin the descriptor doesn't declare directly. The error names the
+classes, the plugin that owns them and the lines to add.
+
+- **Fails:** typed uses, and `Class.forName("...")` with a constant name, which finds the same classes.
+- **Only noted:** a lookup through a class loader (`Class.forName(name, init, loader)`, `loadClass`), which works without a
+  declaration when it is the other plugin's own loader, and classes that nothing on the compile classpath holds.
+- **Not seen:** names put together while the plugin runs.
+- **Never a violation:** classes the jar bundles, and what the server provides (the JDK, Paper and its libraries), also when
+  some plugin bundles them too.
+- **Plugins with a `plugin.yml`** see every plugin's classes, so they only get a warning.
+
+**Who owns a class** comes from the compile classpath: the plugin named in the descriptor of the jar that holds it. API jars
+have none; [`gradle/ClassAccess.java`](gradle/ClassAccess.java) lists those in `KNOWN`, and the owners of well-known
+packages in `PACKAGES`. When a note says an artifact isn't known to belong to a plugin, add it to `KNOWN`.
+
+The workflow gets the check from this repository at its own commit and adds it with
+[`gradle/class-access.init.gradle`](gradle/class-access.init.gradle). To run it on a checkout, with Java 25:
+
+```sh
+./gradlew classAccess --init-script <ci checkout>/gradle/class-access.init.gradle
+```
+
+`CLASS_ACCESS=warn` in the environment reports without failing. The tests are `java -cp <snakeyaml jar>
+gradle/ClassAccessTest.java`, run from this repository's root.
+
 ## Maven read access
 
 Reading `maven.sneakyrp.com` needs a read token. Builds get it from outside the
