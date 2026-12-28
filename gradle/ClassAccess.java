@@ -32,7 +32,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -100,7 +99,10 @@ public final class ClassAccess {
             Map.entry("net/coreprotect/", List.of("CoreProtect")),
             Map.entry("net/luckperms/", List.of("LuckPerms")),
             Map.entry("net/momirealms/craftengine/", List.of("CraftEngine")),
-            Map.entry("com/comphenix/protocol/", List.of("ProtocolLib")));
+            Map.entry("com/comphenix/protocol/", List.of("ProtocolLib")),
+            // SneakyMobile took these plugins over and provides their names.
+            Map.entry("com/sneakycalendar/", List.of("SneakyMobile", "SneakyCalendar")),
+            Map.entry("net/sneakyjobboard/", List.of("SneakyMobile", "SneakyJobBoard")));
 
     /**
      * What a Paper 26.2 server gives every plugin: the JDK, the server, and the libraries in the server jar's
@@ -118,9 +120,7 @@ public final class ClassAccess {
     record Descriptor(String file, String name, List<String> provides, Map<String, Boolean> declared) {
         /** Whether the class comes from this plugin or from one whose classes it joins. */
         boolean reaches(Holder holder) {
-            BiPredicate<String, String> same = holder.guessed() ? String::equalsIgnoreCase : String::equals;
-            return holder.plugins().stream().anyMatch(p -> same.test(p, name)
-                    || declared.entrySet().stream().anyMatch(d -> d.getValue() && same.test(p, d.getKey())));
+            return holder.names(name) || declared.entrySet().stream().anyMatch(d -> d.getValue() && holder.names(d.getKey()));
         }
     }
 
@@ -131,7 +131,11 @@ public final class ClassAccess {
      * Where a class comes from: the names of its plugin (any of them will do), or else the library, or neither when unknown.
      * A {@code guessed} name is the one in the package, whose spelling can differ from the plugin's.
      */
-    record Holder(List<String> plugins, boolean guessed, String library) {}
+    record Holder(List<String> plugins, boolean guessed, String library) {
+        boolean names(String plugin) {
+            return plugins.stream().anyMatch(p -> guessed ? p.equalsIgnoreCase(plugin) : p.equals(plugin));
+        }
+    }
 
     /** The classes a jar uses, each with one of the classes that use it. */
     record Uses(Map<String, String> typed, Map<String, String> byName, Map<String, String> byLoader) {}
@@ -234,8 +238,7 @@ public final class ClassAccess {
 
     private static String violation(Descriptor plugin, Holder holder, Map<String, String> classes) {
         List<String> owners = holder.plugins();
-        String declared = plugin.declared().keySet().stream()
-                .filter(d -> owners.stream().anyMatch(o -> holder.guessed() ? d.equalsIgnoreCase(o) : d.equals(o))).findFirst().orElse(null);
+        String declared = plugin.declared().keySet().stream().filter(holder::names).findFirst().orElse(null);
         String owner = declared != null ? declared : owners.getFirst();
         StringBuilder text = new StringBuilder(plugin.name() + " uses classes of " + String.join(" or ", owners)
                 + (declared != null ? ", which its " + plugin.file() + " declares without access to its classes" : ", which its " + plugin.file() + " doesn't declare") + ":\n");

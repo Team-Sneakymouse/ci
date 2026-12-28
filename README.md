@@ -122,10 +122,11 @@ classes, the plugin that owns them and the lines to add.
   some plugin bundles them too.
 - **Plugins with a `plugin.yml`** see every plugin's classes, so they only get a warning.
 
-**Who owns a class** comes from the compile classpath: the plugin named in the descriptor of the jar that holds it. API jars
-have none; [`gradle/ClassAccess.java`](gradle/ClassAccess.java) lists those in `KNOWN`. For a class the classpath doesn't
-place, the package tells: `PACKAGES` lists well-known ones, and ours carry the plugin's name (`com.sneakyweather.api`). If a
-package of ours doesn't match its plugin's name, add it to `PACKAGES`. When a note says an artifact isn't known to belong to a plugin, add it to `KNOWN`.
+**Who owns a class** comes from the compile classpath: the plugin named in the descriptor of the jar that holds it.
+API jars have none; [`gradle/ClassAccess.java`](gradle/ClassAccess.java) lists those in `KNOWN`. For a class the
+classpath doesn't place, the package tells: `PACKAGES` lists well-known ones, and ours carry the plugin's name
+(`com.sneakyweather.api`). If a package of ours doesn't match its plugin's name, add it to `PACKAGES`. When a note
+says an artifact isn't known to belong to a plugin, add it to `KNOWN`.
 
 The workflow gets the check from this repository at its own commit and adds it with
 [`gradle/class-access.init.gradle`](gradle/class-access.init.gradle). To run it on a checkout, with Java 25:
