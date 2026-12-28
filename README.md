@@ -113,18 +113,20 @@ classes along. So `build` includes the task `classAccess`: it reads every class 
 anything is published, when it uses a class of a plugin the descriptor doesn't declare directly. The error names the
 classes, the plugin that owns them and the lines to add.
 
-- **Fails:** typed uses, and `Class.forName("...")` with a constant name, which finds the same classes.
+- **Fails:** typed uses, and `Class.forName("...")` with a constant name, which finds the same classes. Annotations and
+  generic signatures don't count, because a missing class there does no harm.
 - **Only noted:** a lookup through a class loader (`Class.forName(name, init, loader)`, `loadClass`), which works without a
-  declaration when it is the other plugin's own loader, and classes that nothing on the compile classpath holds, unless they are in a well-known package (`PACKAGES`, see
-  below).
+  declaration when it is the other plugin's own loader, and classes whose plugin can't be told (see below).
 - **Not seen:** names put together while the plugin runs.
 - **Never a violation:** classes the jar bundles, and what the server provides (the JDK, Paper and its libraries), also when
   some plugin bundles them too.
 - **Plugins with a `plugin.yml`** see every plugin's classes, so they only get a warning.
 
-**Who owns a class** comes from the compile classpath: the plugin named in the descriptor of the jar that holds it. API jars
-have none; [`gradle/ClassAccess.java`](gradle/ClassAccess.java) lists those in `KNOWN`, and the owners of well-known
-packages in `PACKAGES`. When a note says an artifact isn't known to belong to a plugin, add it to `KNOWN`.
+**Who owns a class** comes from the compile classpath: the plugin named in the descriptor of the jar that holds it.
+API jars have none; [`gradle/ClassAccess.java`](gradle/ClassAccess.java) lists those in `KNOWN`. For a class the
+classpath doesn't place, the package tells: `PACKAGES` lists well-known ones, and ours carry the plugin's name
+(`com.sneakyweather.api`). If a package of ours doesn't match its plugin's name, add it to `PACKAGES`. When a note
+says an artifact isn't known to belong to a plugin, add it to `KNOWN`.
 
 The workflow gets the check from this repository at its own commit and adds it with
 [`gradle/class-access.init.gradle`](gradle/class-access.init.gradle). To run it on a checkout, with Java 25:
@@ -133,8 +135,12 @@ The workflow gets the check from this repository at its own commit and adds it w
 ./gradlew classAccess --init-script <ci checkout>/gradle/class-access.init.gradle
 ```
 
-`CLASS_ACCESS=warn` in the environment reports without failing. The tests are `java -cp <snakeyaml jar>
-gradle/ClassAccessTest.java`, run from this repository's root.
+The check needs snakeyaml, which comes with paper-api. A project that builds a plugin jar without it on its compile
+classpath gets a note instead; today that is only SneakyCharacterManager's root project, whose `:paper` project is checked.
+
+The tests are `java -cp <snakeyaml jar> gradle/ClassAccessTest.java`, run from this repository's root, and
+[`gradle/smoke`](gradle/smoke), a small plugin build that has to fail and pass with the init script (see
+[`check.yml`](.github/workflows/check.yml)).
 
 ## Maven read access
 

@@ -1,0 +1,21 @@
+// A plugin that looks PlaceholderAPI up and declares it only with -Pdeclared. check.yml builds it both ways with
+// class-access.init.gradle: without the declaration, `build` has to fail and nothing may be published.
+plugins {
+    id 'java'
+    id 'maven-publish'
+}
+group = 'smoke'
+version = '1'
+repositories { mavenCentral() }
+dependencies { compileOnly 'org.yaml:snakeyaml:2.2' }
+processResources {
+    def declared = providers.gradleProperty('declared').isPresent()
+    inputs.property('declared', declared)
+    filesMatching('paper-plugin.yml') { filter { it.replace('@join@', declared.toString()) } }
+}
+publishing {
+    publications { maven(MavenPublication) { from components.java } }
+    repositories { maven { url = layout.buildDirectory.dir('repo') } }
+}
+// As gradle-publish.yml's own init script does.
+tasks.withType(PublishToMavenRepository).configureEach { dependsOn('build') }

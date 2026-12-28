@@ -15,6 +15,9 @@ jobs:
     # Not our runner: this repository is public, and the job runs code from pull requests.
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -28,3 +31,15 @@ jobs:
           curl -sSf --retry 3 --retry-all-errors -o "$RUNNER_TEMP/snakeyaml.jar" "https://repo1.maven.org/maven2/org/yaml/snakeyaml/$version/snakeyaml-$version.jar"
           echo "$sum  $RUNNER_TEMP/snakeyaml.jar" | sha256sum -c -
           java -cp "$RUNNER_TEMP/snakeyaml.jar" gradle/ClassAccessTest.java
+      - name: Build a plugin with the init script
+        working-directory: gradle/smoke
+        run: |
+          build() { gradle publish --init-script ../class-access.init.gradle --no-daemon --console=plain "$@"; }
+          if build > undeclared.log 2>&1; then
+            cat undeclared.log; echo "::error::The undeclared use did not fail the build."; exit 1
+          fi
+          cat undeclared.log
+          grep -q "Smoke uses classes of PlaceholderAPI" undeclared.log
+          test ! -e build/repo
+          build -Pdeclared
+          test -e build/repo/smoke/smoke/1/smoke-1.jar

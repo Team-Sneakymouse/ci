@@ -1,11 +1,9 @@
 // Runs ClassAccess.java (beside this file) on every plugin jar a build makes, as part of `build`: README.md, "Class access".
-// CLASS_ACCESS=warn reports without failing.
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.publish.maven.MavenPublication
 import java.util.zip.ZipFile
 
 def checker = new File(gradle.startParameter.initScripts.find { it.name == 'class-access.init.gradle' }.parentFile, 'ClassAccess.java')
-def warnOnly = System.getenv('CLASS_ACCESS') == 'warn'
 
 gradle.projectsEvaluated {
     gradle.rootProject.allprojects.each { project ->
@@ -42,7 +40,7 @@ gradle.projectsEvaluated {
                 def java = new File(System.getProperty('java.home'), 'bin/java').path
                 def process = new ProcessBuilder(java, '-cp', yaml.split('\t')[2], checker.path, inputs.path).redirectErrorStream(true).start()
                 process.inputStream.eachLine('UTF-8') { println it }
-                if (process.waitFor() != 0 && !warnOnly) {
+                if (process.waitFor() != 0) {
                     throw new GradleException('The class-access check failed: see its messages above.')
                 }
             }

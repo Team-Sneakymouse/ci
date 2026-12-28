@@ -1,0 +1,10 @@
+name: Smoke
+version: '1'
+main: Smoke
+api-version: '26.2'
+dependencies:
+  server:
+    PlaceholderAPI:
+      load: OMIT
+      required: false
+      join-classpath: @join@

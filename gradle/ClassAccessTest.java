@@ -63,7 +63,7 @@ public class ClassAccessTest {
                           com.shops.Shop (in Main)
                         Set join-classpath: true for Shops under dependencies.server."""),
                         check(classpath, paper("Shops: { load: BEFORE, join-classpath: false }"), usesShop).violations());
-                equal(1, check(classpath, paper("Shops: { join-classpath: \"false\" }"), usesShop).violations().size());
+                equal(1, check(classpath, paper("Shops: { join-classpath: \"no\" }"), usesShop).violations().size());
                 equal(List.of(), check(classpath, paper("Shops: { load: OMIT, join-classpath: true }"), usesShop).violations());
                 equal(List.of(), check(classpath, paper("Shops: { load: OMIT }"), usesShop).violations());
             });
@@ -78,6 +78,8 @@ public class ClassAccessTest {
                 equal(1, check(classpath, paper(""), usesPool).violations().size());
                 ClassAccess.Result r = check(withPool, paper(""), usesPool);
                 equal(List.of(), r.violations());
+                contains(r.notes().getFirst(), "Not checked: com.lib:pool (for example com.lib.Pool)");
+                r = check(withPool, paper(""), "package me; public class Main { Object f(ClassLoader l) throws Exception { return l.loadClass(\"com.lib.Pool\"); } }");
                 contains(r.notes().getFirst(), "Not checked: com.lib:pool (for example com.lib.Pool)");
             });
             test("an API artifact without a descriptor belongs to its plugin", () -> {
@@ -121,7 +123,27 @@ public class ClassAccessTest {
             test("well-known packages have an owner without being on the classpath", () -> {
                 String lookup = "package me; public class Main { Object f() throws Exception { return Class.forName(\"me.clip.placeholderapi.PlaceholderAPI\"); } }";
                 contains(check(classpath, paper(""), lookup).violations().getFirst(), "classes of PlaceholderAPI");
+                equal(1, check(classpath, paper("placeholderapi: { load: BEFORE }"), lookup).violations().size());
                 equal(List.of(), check(classpath, paper("PlaceholderAPI: { load: BEFORE }"), lookup).violations());
+            });
+            test("a well-known package also tells when only a library jar without a descriptor holds the class", () -> {
+                Path spells = jar("spells.jar", Map.of(), "com.nisovin.magicspells.Spell", "package com.nisovin.magicspells; public class Spell {}");
+                contains(check(Map.of(spells, "com.github.x:MagicSpells"), paper(""),
+                        "package me; public class Main { Object o = new com.nisovin.magicspells.Spell(); }").violations().getFirst(), "classes of MagicSpells");
+            });
+            test("our packages carry the plugin's name, whatever its spelling", () -> {
+                for (String name : List.of("com.sneakyweather.api.WeatherApi", "com.sneakymouse.sneakyweather.WeatherApi", "ca.bungo.sneakyweather.WeatherApi", "com.danidipp.sneakyweather.WeatherApi",
+                        "com.teamsneakymouse.sneakyweather.WeatherApi")) {
+                    String lookup = "package me; public class Main { Object f() throws Exception { return Class.forName(\"" + name + "\"); } }";
+                    contains(check(classpath, paper(""), lookup).violations().getFirst(), "classes of sneakyweather");
+                    contains(check(classpath, paper("SneakyWeather: { join-classpath: false }"), lookup).violations().getFirst(), "Set join-classpath: true for SneakyWeather");
+                    equal(List.of(), check(classpath, paper("SneakyWeather: { load: OMIT }"), lookup).violations());
+                }
+            });
+            test("com.sneakyrp holds no plugin of its name", () -> {
+                for (String name : List.of("com.sneakyrp.resources.Ops", "com.sneakyrp.sneakypatches.Patch")) {
+                    equal(List.of(), check(classpath, paper(""), "package me; public class Main { Object f() throws Exception { return Class.forName(\"" + name + "\"); } }").violations());
+                }
             });
             test("plugin.yml: found, but main() only warns; paper-plugin.yml wins when both are there", () -> {
                 equal("plugin.yml", check(classpath, Map.of("plugin.yml", "name: Mine\n"), usesShop).plugin().file());
