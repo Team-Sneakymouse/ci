@@ -31,7 +31,7 @@ public class ClassAccessTest {
     public static void main(String[] args) throws Exception {
         dir = Files.createTempDirectory("class-access");
         try {
-            Path shops = jar("shops.jar", Map.of("plugin.yml", "name: Shops\n"), "com.shops.Shop", "package com.shops; public class Shop { public static Shop open() { return new Shop(); } }");
+            Path shops = jar("shops.jar", Map.of("plugin.yml", "name: Shops\n"), "com.shops.Shop", "package com.shops; public class Shop extends RuntimeException { public static Shop open() { return new Shop(); } public static class Item {} public interface Listener {} public @interface Tag { Kind value(); } public enum Kind { A } }");
             Path mapApi = jar("map-api.jar", Map.of(), "com.map.Map", "package com.map; public interface Map {}");
             Path json = jar("holder.jar", Map.of("paper-plugin.yml", "name: Holder\n"),
                     "org.json.simple.JSONObject", "package org.json.simple; public class JSONObject {}",
@@ -86,10 +86,13 @@ public class ClassAccessTest {
             });
             test("types of fields, parameters, arrays and calls count; annotations and generics don't", () -> {
                 for (String body : List.of("com.shops.Shop shop;", "void f(com.shops.Shop s) {}", "com.shops.Shop[][] f() { return null; }",
-                        "Runnable r = com.shops.Shop::open;", "boolean f(Object o) { return o instanceof com.shops.Shop; }")) {
+                        "Runnable r = com.shops.Shop::open;", "boolean f(Object o) { return o instanceof com.shops.Shop; }", "Object o = com.shops.Shop.Item.class;",
+                        "Object o = new com.shops.Shop.Item[1];", "Object o = new com.shops.Shop.Item[1][1];", "Object o = new com.shops.Shop.Listener() {};",
+                        "void f() { try { f(); } catch (com.shops.Shop e) {} }", "int f(Object o) { return switch (o) { case com.shops.Shop.Item i -> 1; default -> 2; }; }")) {
                     equal(1, check(classpath, paper(""), "package me; public class Main { " + body + " }").violations().size());
                 }
                 equal(List.of(), check(classpath, paper(""), "package me; @com.holder.Marker public class Main { java.util.List<com.shops.Shop> l; }").violations());
+                equal(List.of(), check(classpath, paper(""), "package me; @com.shops.Shop.Tag(com.shops.Shop.Kind.A) public class Main { java.util.List<com.shops.Shop.Item> l; }").violations());
             });
             test("Class.forName with a constant name follows the same rule", () -> {
                 String lookup = "package me; public class Main { static final String N = \"com.shops.Shop\"; Object f() throws Exception { return Class.forName(N); } }";

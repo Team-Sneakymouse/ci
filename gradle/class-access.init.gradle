@@ -21,12 +21,12 @@ gradle.projectsEvaluated {
         def check = project.tasks.register('classAccess') {
             group = 'verification'
             description = 'Checks that the plugin declares every plugin whose classes it uses.'
-            // What gets published, else what is built. Looked up here, because it makes the jar tasks, which may resolve configurations.
+            // What gets published and what is built: a project may publish only its API. Looked up here, because it makes the jar
+            // tasks, which may resolve configurations.
             def published = project.extensions.findByName('publishing')?.publications?.withType(MavenPublication)
                 ?.collectMany { it.artifacts.findAll { a -> a.extension == 'jar' && !a.classifier } } ?: []
-            def built = published ? published.collect { a -> project.files(a.file).builtBy(a) }
-                : ['shadowJar', 'jar'].findAll { it in project.tasks.names }.collect { project.files(project.tasks.named(it)) }
-            def jars = project.files(built)
+            def built = ['shadowJar', 'jar'].findAll { it in project.tasks.names }.collect { project.tasks.named(it).get() }.findAll { it.enabled }
+            def jars = project.files(published.collect { a -> project.files(a.file).builtBy(a) }, built)
             dependsOn(jars, classpath)
             doLast {
                 def plugins = jars.files.findAll { it.isFile() && new ZipFile(it).withCloseable { z -> z.getEntry('paper-plugin.yml') ?: z.getEntry('plugin.yml') } }
@@ -34,7 +34,7 @@ gradle.projectsEvaluated {
                 def lines = libraries.get()
                 def yaml = lines.find { it.startsWith('lib\torg.yaml:snakeyaml\t') }
                 if (yaml == null) {
-                    println '::warning title=Class access::Not checked: snakeyaml, which comes with paper-api, is not on the compile classpath.'
+                    println '::notice title=Class access::Not checked in this project: snakeyaml, which comes with paper-api, is not on its compile classpath.'
                     return
                 }
                 inputs.parentFile.mkdirs()

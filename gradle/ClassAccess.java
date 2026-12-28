@@ -6,11 +6,19 @@ import java.lang.classfile.CodeModel;
 import java.lang.classfile.Instruction;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.constantpool.ClassEntry;
+import java.lang.classfile.constantpool.MemberRefEntry;
 import java.lang.classfile.constantpool.MethodTypeEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.ExceptionCatch;
+import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.NewMultiArrayInstruction;
+import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.NewReferenceArrayInstruction;
+import java.lang.classfile.instruction.TypeCheckInstruction;
+import java.lang.constant.ClassDesc;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -60,6 +68,7 @@ public final class ClassAccess {
             Map.entry("io.github.team-sneakymouse:sneakydb-api", List.of("SneakyDB")),
             Map.entry("io.github.team-sneakymouse:sneakyeconomy-api", List.of("SneakyEconomy")),
             Map.entry("io.github.team-sneakymouse:sneakymail-api", List.of("SneakyMail")),
+            Map.entry("io.github.team-sneakymouse:sneakypocketbase-api", List.of("SneakyPocketbase")),
             Map.entry("io.github.team-sneakymouse:sneakyutils-common", List.of("SneakyUtils")),
             Map.entry("io.github.team-sneakymouse:sneakycharactermanager-common", List.of("SneakyCharacterManager")),
             Map.entry("io.github.team-sneakymouse:SneakyDiagnostics-API", List.of("SneakyDiagnostics")));
@@ -83,13 +92,14 @@ public final class ClassAccess {
             Map.entry("com/comphenix/protocol/", List.of("ProtocolLib")));
 
     /**
-     * What a Paper 26.2 server gives every plugin: the JDK, the server, and the libraries in its {@code libraries/} folder.
+     * What a Paper 26.2 server gives every plugin: the JDK, the server, and the libraries in the server jar's
+     * {@code META-INF/libraries.list} (the {@code libraries/} folder also holds what plugins download).
      * Some plugins bundle a few of them too, which doesn't make those plugins the owner.
      */
     private static final Pattern SERVER = Pattern.compile("(?:java|javax|jdk|sun|com/sun|org/w3c|org/xml|org/ietf|netscape"
             + "|org/bukkit|org/spigotmc|io/papermc/paper|com/destroystokyo/paper|co/aikar/timings|co/aikar/util|net/minecraft|com/mojang|ca/spottedleaf"
             + "|net/kyori|net/md_5/bungee|com/google/(?:common|gson|errorprone|j2objc|protobuf|thirdparty)|com/lmax/disruptor|com/mysql|com/velocitypowered"
-            + "|io/leangen/geantyref|io/netty|it/unimi/dsi|javassist|joptsimple|me/lucko/spark|net/jpountz|net/minecrell/terminalconsole"
+            + "|io/leangen/geantyref|io/netty|it/unimi/dsi|joptsimple|me/lucko/spark|net/jpountz|net/minecrell/terminalconsole"
             + "|org/apache/(?:commons/(?:codec|io|lang|lang3|logging)|http|logging|maven)|org/codehaus/plexus|org/eclipse/(?:aether|sisu)|org/intellij|org/jetbrains/annotations"
             + "|org/jline|org/joml|org/json/simple|org/jspecify|org/objectweb/asm|org/slf4j|org/spongepowered/configurate|org/sqlite|org/yaml/snakeyaml|oshi)/.*");
 
@@ -268,11 +278,14 @@ public final class ClassAccess {
             if (name.startsWith("kotlin/") || name.startsWith("kotlinx/")) continue;
             ClassModel model = ClassFile.of().parse(zip.getInputStream(zip.getEntry(name + ".class")).readAllBytes());
             String user = name.substring(name.lastIndexOf('/') + 1);
-            // What the JVM resolves: class constants and the types of every member it has or calls. Annotations and
-            // generic signatures are left out, because a missing class there does no harm.
+            // What the JVM resolves: supertypes, the owner and types of every member the class has or calls, and the classes
+            // its code names. Annotations and generic signatures are left out, because a missing class there does no harm;
+            // so class constants aren't taken from the pool, where nested classes of both are listed too.
+            model.superclass().ifPresent(c -> add(uses.typed(), c, user));
+            model.interfaces().forEach(c -> add(uses.typed(), c, user));
             for (PoolEntry entry : model.constantPool()) {
                 switch (entry) {
-                    case ClassEntry c -> add(uses.typed(), c.asInternalName().startsWith("[") ? c.asInternalName() : "L" + c.asInternalName() + ";", user);
+                    case MemberRefEntry m -> add(uses.typed(), m.owner(), user);
                     case NameAndTypeEntry t -> add(uses.typed(), t.type().stringValue(), user);
                     case MethodTypeEntry t -> add(uses.typed(), t.descriptor().stringValue(), user);
                     default -> {}
@@ -281,10 +294,34 @@ public final class ClassAccess {
             model.fields().forEach(f -> add(uses.typed(), f.fieldType().stringValue(), user));
             for (MethodModel method : model.methods()) {
                 add(uses.typed(), method.methodType().stringValue(), user);
-                method.code().ifPresent(code -> lookups(code, user, uses));
+                method.code().ifPresent(code -> {
+                    code.forEach(element -> named(element, uses.typed(), user));
+                    lookups(code, user, uses);
+                });
             }
         }
         return uses;
+    }
+
+    /** The classes an instruction or catch clause names itself. */
+    private static void named(CodeElement element, Map<String, String> uses, String user) {
+        switch (element) {
+            case TypeCheckInstruction i -> add(uses, i.type(), user);
+            case NewObjectInstruction i -> add(uses, i.className(), user);
+            case NewReferenceArrayInstruction i -> add(uses, i.componentType(), user);
+            case NewMultiArrayInstruction i -> add(uses, i.arrayType(), user);
+            case ExceptionCatch c -> c.catchType().ifPresent(type -> add(uses, type, user));
+            case ConstantInstruction i when i.constantValue() instanceof ClassDesc c -> add(uses, c.descriptorString(), user);
+            // A switch over types names them here.
+            case InvokeDynamicInstruction i -> i.bootstrapArgs().forEach(a -> {
+                if (a instanceof ClassDesc c) add(uses, c.descriptorString(), user);
+            });
+            default -> {}
+        }
+    }
+
+    private static void add(Map<String, String> uses, ClassEntry type, String user) {
+        add(uses, type.asInternalName().startsWith("[") ? type.asInternalName() : "L" + type.asInternalName() + ";", user);
     }
 
     private static final Pattern TYPE = Pattern.compile("L([^;]+);");
