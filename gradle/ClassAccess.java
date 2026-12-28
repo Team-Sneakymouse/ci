@@ -230,9 +230,9 @@ public final class ClassAccess {
     }
 
     private static List<String> plugins(String artifact, Descriptor descriptor) {
-        List<String> known = KNOWN.getOrDefault(artifact, KNOWN.get(artifact.split(":")[0]));
-        if (known != null) return known;
-        if (descriptor == null) return List.of();
+        List<String> known = KNOWN.getOrDefault(artifact, KNOWN.getOrDefault(artifact.split(":")[0], List.of()));
+        // A jar's own descriptor counts, but the known names may add another plugin with the same classes (WorldEdit).
+        if (descriptor == null || known.contains(descriptor.name())) return known;
         List<String> names = new ArrayList<>(List.of(descriptor.name()));
         names.addAll(descriptor.provides());
         return names;
@@ -250,7 +250,7 @@ public final class ClassAccess {
             if (file.equals(PAPER)) {
                 if (yaml.get("dependencies") instanceof Map<?, ?> all && all.get("server") instanceof Map<?, ?> server) {
                     server.forEach((name, settings) -> declared.put(String.valueOf(name),
-                            !(settings instanceof Map<?, ?> s) || !Boolean.FALSE.equals(s.get("join-classpath"))));
+                            !(settings instanceof Map<?, ?> s) || !"false".equalsIgnoreCase(String.valueOf(s.get("join-classpath")))));
                 }
             } else {
                 for (String key : List.of("depend", "softdepend")) for (String name : strings(yaml.get(key))) declared.put(name, true);

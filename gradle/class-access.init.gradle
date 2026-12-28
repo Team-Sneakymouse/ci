@@ -43,7 +43,7 @@ gradle.projectsEvaluated {
                 def process = new ProcessBuilder(java, '-cp', yaml.split('\t')[2], checker.path, inputs.path).redirectErrorStream(true).start()
                 process.inputStream.eachLine('UTF-8') { println it }
                 if (process.waitFor() != 0 && !warnOnly) {
-                    throw new GradleException('The plugin uses classes of plugins it does not declare in paper-plugin.yml (see above).')
+                    throw new GradleException('The class-access check failed: see its messages above.')
                 }
             }
         }

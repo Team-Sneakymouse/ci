@@ -115,7 +115,8 @@ classes, the plugin that owns them and the lines to add.
 
 - **Fails:** typed uses, and `Class.forName("...")` with a constant name, which finds the same classes.
 - **Only noted:** a lookup through a class loader (`Class.forName(name, init, loader)`, `loadClass`), which works without a
-  declaration when it is the other plugin's own loader, and classes that nothing on the compile classpath holds.
+  declaration when it is the other plugin's own loader, and classes that nothing on the compile classpath holds, unless they are in a well-known package (`PACKAGES`, see
+  below).
 - **Not seen:** names put together while the plugin runs.
 - **Never a violation:** classes the jar bundles, and what the server provides (the JDK, Paper and its libraries), also when
   some plugin bundles them too.

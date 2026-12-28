@@ -63,6 +63,7 @@ public class ClassAccessTest {
                           com.shops.Shop (in Main)
                         Set join-classpath: true for Shops under dependencies.server."""),
                         check(classpath, paper("Shops: { load: BEFORE, join-classpath: false }"), usesShop).violations());
+                equal(1, check(classpath, paper("Shops: { join-classpath: \"false\" }"), usesShop).violations().size());
                 equal(List.of(), check(classpath, paper("Shops: { load: OMIT, join-classpath: true }"), usesShop).violations());
                 equal(List.of(), check(classpath, paper("Shops: { load: OMIT }"), usesShop).violations());
             });
@@ -83,6 +84,17 @@ public class ClassAccessTest {
                 String usesMap = "package me; public abstract class Main { abstract com.map.Map map(); }";
                 contains(check(classpath, paper(""), usesMap).violations().getFirst(), "classes of dynmap");
                 equal(List.of(), check(classpath, paper("dynmap: { join-classpath: true }"), usesMap).violations());
+            });
+            test("a jar's own descriptor beats the known names of its group, which may add a plugin with the same classes", () -> {
+                Path plates = jar("plates.jar", Map.of("plugin.yml", "name: CustomNameplates\n"), "com.plates.Plate", "package com.plates; public class Plate {}");
+                Path edit = jar("edit.jar", Map.of("plugin.yml", "name: WorldEdit\n"), "com.edit.Edit", "package com.edit; public class Edit {}");
+                Map<Path, String> both = Map.of(plates, "net.momirealms:custom-nameplates", edit, "com.sk89q.worldedit:worldedit-bukkit");
+                String usesPlate = "package me; public class Main { Object o = new com.plates.Plate(); }";
+                contains(check(both, paper("CraftEngine: { load: OMIT }"), usesPlate).violations().getFirst(), "classes of CustomNameplates");
+                equal(List.of(), check(both, paper("CustomNameplates: { load: OMIT }"), usesPlate).violations());
+                for (String name : List.of("WorldEdit", "FastAsyncWorldEdit")) {
+                    equal(List.of(), check(both, paper(name + ": { load: OMIT }"), "package me; public class Main { Object o = new com.edit.Edit(); }").violations());
+                }
             });
             test("types of fields, parameters, arrays and calls count; annotations and generics don't", () -> {
                 for (String body : List.of("com.shops.Shop shop;", "void f(com.shops.Shop s) {}", "void f() throws com.shops.Shop {}", "com.shops.Shop[][] f() { return null; }",
